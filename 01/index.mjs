@@ -10,13 +10,21 @@ for (const n of mappedInput) {
   counts[n] = (counts[n] || 0) + 1;
 }
 
-// const maxCount = Math.max(...Object.values(counts));
-
 const topThree = Object.entries(counts)
   .sort(([, a], [, b]) => b - a)
   .slice(0, 3)
   .map(([num]) => Number(num));
 
-const product = topThree.reduce((acc, n) => acc * n, 1);
+const productt3 = topThree.reduce((acc, n) => acc * n, 1);
 
-console.log(product);
+console.log(productt3);
+
+
+const bottomTree = Object.entries(counts)
+  .sort(([, a], [, b]) => a - b)
+  .slice(0, 3)
+  .map(([num]) => Number(num));
+
+const productb3 = bottomTree.reduce((acc, n) => acc * n, 1);
+
+console.log(productb3); 
