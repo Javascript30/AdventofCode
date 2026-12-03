@@ -15,7 +15,8 @@ Puzzles: https://adventofcode.com/2026
 | --- | --- | --- |
 | 1 | Dec 1, 2026 | Counted how often each number appears, then multiplied the 3 most common numbers together, and the 3 least common numbers together. |
 | 2 | Dec 2, 2026 | Moved a robot around a circle of 6 colours, following the colours in order (Part 1), then again taking the furthest colour first each time (Part 2). |
-| 3 | In progress | Tackling it now — this README will be updated when it's done. |
+| 3 | Dec 3, 2026 | Counted squares made of trees (`#`) in a grid — first the straight, axis-aligned squares, then squares tilted at any angle. |
+| 4 | Next | Unlocks tonight, Dec 3 at 9:00pm PST — this README will be updated when it's done. |
 
 ## How to run
 
@@ -247,6 +248,171 @@ been used up (`remaining` counts down to `0`):
 This is called a **greedy** approach: at every step I just take the
 biggest step available right now, without planning ahead. It is simple,
 and for this puzzle it gives the longest route.
+
+## Day 3 — squares of trees in a grid
+
+### What the puzzle asked, in plain words
+
+I was given a grid — a rectangle of rows — where `#` means a tree and `.`
+means empty ground. I had to count squares whose four corners are all trees.
+
+- **Part 1 (`countSquares`):** count only the straight squares — the ones
+  with sides going straight across and straight down, like a normal box.
+- **Part 2 (`countTreesEveryAngle`):** count squares at any angle too —
+  tilted squares, like a diamond leaning over. This counts the straight
+  ones as well, plus all the tilted ones.
+
+### How the code does it — `03/index.mjs`
+
+**1. Turn the text into a grid.**
+
+```js
+const grid = input.trim().split(/\r?\n/).map(row => row.trim());
+```
+
+`.split(/\r?\n/)` chops the input into rows, one per line. (`\r?\n` just
+means "a new line, with or without the extra carriage-return character
+some computers add".) `.map(row => row.trim())` tidies up each row.
+After this, `grid` is a list of rows, and each row is a string of `#`
+and `.` characters.
+
+Then the code checks the grid is sensible before it does anything else:
+every row must be the same length (a proper rectangle), and every
+character must be `.` or `#`. If not, it stops with an error message
+saying so. That check is the `grid.some(...)` line with the `/[^.#]/`
+pattern, which just means "any character that is not a dot or a hash".
+
+**2. A spot in the grid is `grid[y][x]`.**
+
+This is worth getting straight, because the whole day uses it:
+
+- `y` is the row number, counting down from the top (`0` is the top row).
+- `x` is the column number, counting across from the left (`0` is the
+  leftmost column).
+- So `grid[y][x]` is the character at that row and column — like a
+  map reference, or a seat in a cinema: row first, then seat in the row.
+
+**3. Part 1 — try every tree as the top-left corner of a square.**
+
+```js
+for (let y = 0; y < height; y++) {
+  for (let x = 0; x < width; x++) {
+    if (grid[y][x] !== "#") continue;
+    const maxSide = Math.min(height - 1 - y, width - 1 - x);
+    for (let side = 1; side <= maxSide; side++) {
+      if (
+        grid[y][x + side] === "#" &&
+        grid[y + side][x] === "#" &&
+        grid[y + side][x + side] === "#"
+      ) {
+        count++;
+      }
+    }
+  }
+}
+```
+
+In plain words:
+
+- I walk through every spot in the grid, row by row. If the spot is not
+  a tree, I skip it (`continue` means "skip the rest of this go-round
+  and move on to the next spot").
+- If it *is* a tree, it could be the top-left corner of a square. I try
+  every possible square size, from `1` up to `maxSide`.
+- `maxSide` is just "how big a square can still fit?" — it is the smaller
+  of the space left going down and the space left going across, so the
+  square never runs off the bottom or the right edge of the grid.
+- For each size, I check the other three corners: top-right
+  (`grid[y][x + side]`), bottom-left (`grid[y + side][x]`), and
+  bottom-right (`grid[y + side][x + side]`). If all three are trees, that
+  is a square, so I add `1` to the count.
+
+**4. Part 2 — first, make a fast lookup of where the trees are.**
+
+```js
+const trees = [];
+const positions = new Set();
+for (let y = 0; y < height; y++) {
+  for (let x = 0; x < width; x++) {
+    if (grid[y][x] === "#") {
+      trees.push({ x, y });
+      positions.add(y * width + x);
+    }
+  }
+}
+```
+
+- `trees` is a simple list of every tree, each one stored as its
+  `{ x, y }` spot.
+- `positions` is a `Set` — a collection that can answer "is this in here?"
+  very quickly. Each tree's spot is turned into a single number,
+  `y * width + x`. That is the same trick as a seat number in a theatre:
+  row number × seats per row + seat in the row gives every seat one
+  unique number. So instead of scanning the whole list to check whether
+  a spot has a tree, the code can just ask the set, "do you have this
+  number?"
+
+That lookup is the little `hasTree` helper:
+
+```js
+function hasTree(x, y) {
+  return (
+    x >= 0 && x < width &&
+    y >= 0 && y < height &&
+    positions.has(y * width + x)
+  );
+}
+```
+
+It says: the spot must be inside the grid (not off any edge), *and* its
+seat number must be in the set of trees.
+
+**5. Part 2 — take two trees, and see if they make one side of a square.**
+
+```js
+for (let i = 0; i < trees.length; i++) {
+  const a = trees[i];
+  for (let j = i + 1; j < trees.length; j++) {
+    const b = trees[j];
+    const dx = b.x - a.x;
+    const dy = b.y - a.y;
+    if (dx <= 0 || dy < 0) continue;
+    if (
+      hasTree(a.x - dy, a.y + dx) &&
+      hasTree(b.x - dy, b.y + dx)
+    ) {
+      count++;
+    }
+  }
+}
+```
+
+This is the heavy part, so here it is slowly:
+
+- I take every pair of trees, once each. Starting the inner loop at
+  `j = i + 1` means I never pair a tree with itself, and I never check
+  the same pair twice in the opposite order.
+- `dx` and `dy` are the steps from tree `a` to tree `b`: how far across
+  (`dx`) and how far down (`dy`).
+- `if (dx <= 0 || dy < 0) continue;` skips pairs where `b` is to the left
+  of `a`, or above `a`. That is on purpose: it makes sure each square
+  gets counted exactly once, from one chosen side, instead of being
+  counted again from another side. (The code itself says this in a
+  comment: "This restriction counts each square exactly once.")
+- Now the clever bit. If `a` and `b` are one side of a square, the other
+  side is the same line turned 90 degrees. Turning a line 90 degrees
+  swaps its across-step and its down-step, and flips the sign of one of
+  them: `(dx, dy)` becomes `(-dy, dx)`. Think of turning a map: what was
+  pointing right now points down.
+- So the other two corners of the square are `a` plus that turned line,
+  and `b` plus that turned line — that is `(a.x - dy, a.y + dx)` and
+  `(b.x - dy, b.y + dx)`. If both of those spots have trees, the four
+  trees make a square, and I add `1` to the count.
+
+That is why Part 2 finds tilted squares too: it never assumes the sides
+go straight across and down. It just takes any two trees, turns the line
+between them by 90 degrees, and checks whether the other two corners
+are trees.
 
 ## Notes
 
