@@ -35,4 +35,42 @@ function totalInstructions(input) {
   return total;
 }
 
+function fewestInstructions(input) {
+  const barcode = input.replace(/\s+/g, "");
+  const n = barcode.length;
+  if (n === 0) return 0;
+
+  const positions = [];
+  const colors = [];
+
+  for (let i = 0; i < n; i++) {
+    if (barcode[i] !== "?") {
+      positions.push(i);
+      colors.push(barcode.charCodeAt(i));
+    }
+  }
+
+  const seen = new Uint32Array(n);
+  const assigned = new Uint8Array(n);
+
+  for (let period = 1; period <= n; period++) {
+    let valid = true;
+
+    for (let i = 0; i < positions.length; i++) {
+      const slot = positions[i] % period;
+
+      if (seen[slot] !== period) {
+        seen[slot] = period;
+        assigned[slot] = colors[i];
+      } else if (assigned[slot] !== colors[i]) {
+        valid = false;
+        break;
+      }
+    }
+
+    if (valid) return period;
+  }
+}
+
 console.log('Total required instructions:', totalInstructions(input));
+console.log('Fewest required instructions:', fewestInstructions(input));
