@@ -16,7 +16,8 @@ Puzzles: https://adventofcode.com/2026
 | 1 | Dec 1, 2026 | Counted how often each number appears, then multiplied the 3 most common numbers together, and the 3 least common numbers together. |
 | 2 | Dec 2, 2026 | Moved a robot around a circle of 6 colours, following the colours in order (Part 1), then again taking the furthest colour first each time (Part 2). |
 | 3 | Dec 3, 2026 | Counted squares made of trees (`#`) in a grid — first the straight, axis-aligned squares, then squares tilted at any angle. |
-| 4 | Next | Unlocks tonight, Dec 3 at 9:00pm PST — this README will be updated when it's done. |
+| 4 | Dec 4, 2026 | Found the shortest repeating colour pattern that could make each misfigured barcode (with `?` for unknown colours), added those pattern lengths up, then did the same treating the whole input as one big barcode. |
+| 5 | Next | Unlocked Dec 4 at 9:00pm PST — this README will be updated when it's done. |
 
 ## How to run
 
@@ -31,6 +32,8 @@ adventofcode.com and save it as `input.txt` in that day's folder, then run:
 ```bash
 node 01/index.mjs
 node 02/index.mjs
+node 03/index.mjs
+node 04/index.mjs
 ```
 
 ## Day 1 — counting numbers
@@ -413,6 +416,193 @@ That is why Part 2 finds tilted squares too: it never assumes the sides
 go straight across and down. It just takes any two trees, turns the line
 between them by 90 degrees, and checks whether the other two corners
 are trees.
+
+## Day 4 — misfigured barcodes
+
+### What the puzzle asked, in plain words
+
+I was given barcodes made of colours, written as strings of letters.
+Some positions are `?`, meaning that colour is unknown — it could be
+anything. Each barcode was made by repeating a short pattern of colours
+over and over, like a stamp pressed again and again along a strip. The
+number of instructions needed to recreate a barcode is the length of
+that repeating pattern: a pattern of 3 colours needs 3 instructions,
+then it just repeats.
+
+- **Part 1 (`totalInstructions`):** for each barcode on its own, find
+  the shortest pattern that could have made it, and add all those
+  pattern lengths together.
+- **Part 2 (`fewestInstructions`):** treat the whole input as one
+  single giant barcode instead, and find the shortest pattern that
+  could have made all of it.
+
+### How the code does it — `04/index.mjs`
+
+**1. The key idea — a "period" and its slots.**
+
+The code calls the pattern length the `period`. If the period is `3`,
+the barcode is the same 3 colours repeated: positions `0, 3, 6, 9...`
+all share the first colour of the pattern, positions `1, 4, 7, 10...`
+share the second, and positions `2, 5, 8, 11...` share the third.
+Those groups are the pattern's **slots** — slot `0`, slot `1`, slot `2`.
+
+So a period works only if no slot is ever asked to be two different
+colours. If position `0` is red and position `3` is blue, period `3`
+is impossible, because slot `0` cannot be both red and blue.
+
+**2. Part 1 — try every period, shortest first.**
+
+```js
+const barcodes = input.trim().split(/\s+/).filter(Boolean);
+let total = 0;
+
+for (const barcode of barcodes) {
+  for (let period = 1; period <= barcode.length; period++) {
+    const colors = new Array(period);
+    let valid = true;
+    // ... check this period (step 3) ...
+    if (valid) {
+      total += period;
+      break;
+    }
+  }
+}
+```
+
+- `.split(/\s+/)` chops the input into separate barcodes wherever
+  there is blank space (a space or a new line), and `.filter(Boolean)`
+  throws away any empty pieces.
+- For each barcode, I try `period = 1`, then `2`, then `3`, and so on.
+  Trying them in order, smallest first, is what makes the answer the
+  *shortest* pattern: the first period that works is automatically
+  the fewest instructions, so I can stop there with `break` (which
+  means "leave this loop now").
+- `colors` is a fresh list with one space per slot, to remember which
+  colour each slot turned out to be. `valid` starts as `true`
+  ("so far, this period could work") and flips to `false` the moment
+  a clash is found.
+- The longest period I ever need to try is the barcode's own length:
+  a pattern as long as the barcode itself always works, because then
+  every position has its own slot and nothing can clash.
+
+**3. Checking one period — the slot maths.**
+
+```js
+for (let i = 0; i < barcode.length; i++) {
+  const color = barcode[i];
+  if (color === "?") continue;
+
+  const slot = i % period;
+
+  if (colors[slot] === undefined) {
+    colors[slot] = color;
+  } else if (colors[slot] !== color) {
+    valid = false;
+    break;
+  }
+}
+```
+
+- `i` is the position in the barcode, counting from `0`.
+- `if (color === "?") continue;` skips unknown positions. A `?` tells
+  us nothing, so it can never clash — whatever colour its slot needs
+  to be, the `?` can be that. (`continue` means "skip to the next
+  position".)
+- `i % period` is the remainder when `i` is divided by `period` —
+  this is the slot number. With period `3`: position `0` gives `0`,
+  position `1` gives `1`, position `2` gives `2`, position `3` gives
+  `0` again, position `4` gives `1`, and so on. It is the same
+  wrap-around trick as the colour circle on Day 2: counting past the
+  end of the pattern brings you back to its start.
+- If that slot has no colour yet (`colors[slot] === undefined`, meaning
+  "nothing stored here yet"), this position's colour becomes the
+  slot's colour.
+- If the slot already has a *different* colour, this period is
+  impossible: set `valid = false` and `break` out early — there is no
+  point checking the rest, since one clash already rules it out.
+- If the slot already has the *same* colour, all is well and the loop
+  just moves on.
+
+If the whole barcode is checked with no clash, the period works, so
+it gets added to `total`.
+
+**4. Part 2 — the same idea, on one giant barcode, but faster.**
+
+```js
+const barcode = input.replace(/\s+/g, "");
+```
+
+`.replace(/\s+/g, "")` deletes *all* the blank space in the input
+(the `g` means "everywhere, not just the first place"), joining
+everything into one long barcode. Then the same shortest-period hunt
+runs on it — but the whole input is much longer than one barcode, so
+the code uses a faster version of the check.
+
+First, it collects only the known positions:
+
+```js
+const positions = [];
+const colors = [];
+
+for (let i = 0; i < n; i++) {
+  if (barcode[i] !== "?") {
+    positions.push(i);
+    colors.push(barcode.charCodeAt(i));
+  }
+}
+```
+
+- `positions` holds where each known colour sits, and `colors` holds
+  the colour itself — as a number, using `charCodeAt`, which turns a
+  letter into its standard number code. Comparing numbers is a bit
+  faster than comparing letters, and the exact numbers do not matter,
+  only whether two of them are equal.
+- Skipping the `?` positions up front means the period check never
+  wastes time looking at them. Their positions still count for the
+  slot maths, because `positions` remembers the real position numbers.
+
+**5. Part 2's clever bit — not wiping the slate clean every time.**
+
+```js
+const seen = new Uint32Array(n);
+const assigned = new Uint8Array(n);
+
+for (let period = 1; period <= n; period++) {
+  let valid = true;
+
+  for (let i = 0; i < positions.length; i++) {
+    const slot = positions[i] % period;
+
+    if (seen[slot] !== period) {
+      seen[slot] = period;
+      assigned[slot] = colors[i];
+    } else if (assigned[slot] !== colors[i]) {
+      valid = false;
+      break;
+    }
+  }
+
+  if (valid) return period;
+}
+```
+
+- `assigned` remembers each slot's colour, like `colors` did in
+  Part 1. `Uint8Array` and `Uint32Array` are just compact lists of
+  numbers — a tidy, fast place to store lots of small values.
+- The problem they solve: Part 1 made a brand-new empty `colors` list
+  for every period it tried. For one giant barcode, that would mean
+  clearing a huge list over and over. Instead, `seen` acts like a
+  date stamp. `seen[slot]` records *which period* last wrote to that
+  slot. If `seen[slot]` is not the period being tried now, whatever
+  colour is sitting in `assigned[slot]` is left over from an earlier
+  try, so the code treats the slot as empty, stamps it with the
+  current period, and stores the new colour. Only if the stamp
+  matches the current period does the stored colour count — and then
+  a different colour is a clash, exactly as in Part 1.
+- As before, periods are tried from `1` upwards, so the first one
+  with no clash is the fewest instructions, and `return period` hands
+  it back straight away. (If the input were completely empty, the
+  code returns `0` before any of this.)
 
 ## Notes
 
