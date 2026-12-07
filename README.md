@@ -17,7 +17,8 @@ Puzzles: https://adventofcode.com/2026
 | 2 | Dec 2, 2026 | Moved a robot around a circle of 6 colours, following the colours in order (Part 1), then again taking the furthest colour first each time (Part 2). |
 | 3 | Dec 3, 2026 | Counted squares made of trees (`#`) in a grid — first the straight, axis-aligned squares, then squares tilted at any angle. |
 | 4 | Dec 4, 2026 | Found the shortest repeating colour pattern that could make each misfigured barcode (with `?` for unknown colours), added those pattern lengths up, then did the same treating the whole input as one big barcode. |
-| 5 | Next | Unlocked Dec 4 at 9:00pm PST — this README will be updated when it's done. |
+| 5 | Dec 6, 2026 | Pressed the buttons on the elves' fancy microwave in every possible way — first up to 3 presses, then with no press limit but nothing over 9999 — and added up every different number the display could show. |
+| 6 | Dec 6, 2026 | Rebuilt a square grid of airfield lights from just their connections — found the middle light (Part 1), then worked out the real coordinates of light 2026 using three lights whose coordinates were known (Part 2). |
 
 ## How to run
 
@@ -34,6 +35,8 @@ node 01/index.mjs
 node 02/index.mjs
 node 03/index.mjs
 node 04/index.mjs
+node 05/index.mjs
+node 06/index.mjs
 ```
 
 ## Day 1 — counting numbers
@@ -603,6 +606,536 @@ for (let period = 1; period <= n; period++) {
   with no clash is the fewest instructions, and `return period` hands
   it back straight away. (If the input were completely empty, the
   code returns `0` before any of this.)
+
+## Day 5 — the elves' fancy microwave
+
+### What the puzzle asked, in plain words
+
+The elves have a fancy microwave. Its display starts at `0`, and instead
+of normal number keys it has a set of special buttons, given in my input
+in square brackets, like `[12] [*3] [bksp]`. Pressing a button changes
+the number on the display:
+
+- A plain number button like `[12]` types those digits onto the end of
+  the display. If the display shows `4` and I press `[12]`, it shows
+  `412`.
+- `[*3]` multiplies the display by 3. `[/2]` divides it by 2, dropping
+  any remainder.
+- `[1->2]` replaces every `1` in the display with a `2`, so `101`
+  becomes `202`.
+- `[oct]` rewrites the display in octal (base 8 — counting with only the
+  digits 0–7) and then reads those digits as an ordinary number. So `8`
+  becomes `10` (because 8 written in octal is "10"), and `64` becomes
+  `100`.
+- `[bksp]` is backspace: it deletes the last digit, so `412` becomes
+  `41`.
+
+- **Part 1 (`sumReachable`):** press buttons at most 3 times, in any
+  order, starting from `0`. Collect every different number the display
+  can show that way, and add them all up.
+- **Part 2 (`sumReachablePart2`):** now there is no limit on presses,
+  but the display can only hold up to `9999` — any press that would go
+  over that simply does not count. Collect every different number that
+  can ever be reached, and add them all up.
+
+### How the code does it — `05/index.mjs`
+
+**1. Read the button labels.**
+
+```js
+const labels = input
+  .replaceAll("[", " ")
+  .replaceAll("]", " ")
+  .trim()
+  .split(/\s+/)
+  .filter(Boolean);
+```
+
+`.replaceAll("[", " ")` swaps every `[` for a space, and the next line
+does the same for `]`, so `[12] [*3]` becomes ` 12  *3 `. Then
+`.split(/\s+/)` chops that into pieces at the blank space, giving the
+list of labels: `["12", "*3", ...]`. `.filter(Boolean)` throws away any
+empty pieces left over.
+
+**2. Turn each label into a little machine.**
+
+```js
+const buttons = labels.map(label => {
+  if (/^\d+$/.test(label)) {
+    return n => BigInt(n.toString() + label);
+  }
+  // ... other button kinds ...
+});
+```
+
+`.map(...)` turns each label into something else — here, into a small
+function. A function is a reusable recipe: give it the current display
+number `n`, and it hands back the new display number after that button
+is pressed. So `buttons` ends up as a list of recipes, one per button,
+and pressing a button later is just `button(value)`.
+
+Which recipe a label gets is decided by checking its shape with a
+**regular expression** (regex for short) — a pattern for matching text:
+
+- `/^\d+$/` means "digits only, from start to finish". `\d` means "any
+  digit", `+` means "one or more of those", and `^` and `$` pin the
+  match to the very start and very end of the label, so `12` matches but
+  `*3` does not. `.test(label)` asks "does this label fit the pattern?"
+- `/^\*\d+$/` is a `*` followed by digits. The backslash in `\*` is
+  needed because a bare `*` means something special in a regex ("zero or
+  more"), so `\*` says "I mean an actual star character".
+- `/^\/\d+$/` is the same idea for `/` followed by digits.
+- `/^(\d+)->(\d+)$/` is the replacement button. The round brackets are
+  **capture groups**: they remember the parts they matched, so from
+  `1->2` the code can pull out `from = "1"` and `to = "2"`.
+- `oct` and `bksp` are matched as plain words.
+
+If a label matches none of these, the code stops with an error naming
+the unknown button, rather than guessing.
+
+**3. What each button's recipe does.**
+
+```js
+if (/^\d+$/.test(label)) {
+  return n => BigInt(n.toString() + label);
+}
+
+if (/^\*\d+$/.test(label)) {
+  const factor = BigInt(label.slice(1));
+  return n => n * factor;
+}
+```
+
+- Typing digits: `n.toString()` turns the display number into text,
+  `+ label` sticks the button's digits on the end as text (`"4" + "12"`
+  is `"412"`), and `BigInt(...)` turns that text back into a number.
+  Starting from `0`, pressing `[12]` gives `"0" + "12" = "012"`, which
+  as a number is just `12` — the leading zero disappears on its own.
+- Multiplying: `label.slice(1)` cuts off the first character (the `*`),
+  leaving the number part. That is worked out once, when the button is
+  built, and remembered as `factor`.
+- Dividing: `n / divisor` with these numbers drops the remainder, so
+  `7 / 2` gives `3`, not `3.5`. Dividing by zero is checked for and
+  refused with an error.
+- Replacing: `n.toString().split(from).join(to)` is a neat trick.
+  `.split(from)` chops the display text into pieces at every place
+  `from` appears — `"101".split("1")` gives `["", "0", ""]` — and
+  `.join(to)` glues the pieces back together with `to` in the gaps,
+  giving `"202"`. Every occurrence gets replaced in one go.
+- `oct`: `n.toString(8)` writes the number in base 8 (the `8` says
+  "use octal"), and `BigInt(...)` reads those digits back as an ordinary
+  decimal number.
+- `bksp`: `n / 10n` divides by 10 and drops the remainder, which is
+  exactly "delete the last digit": `412 / 10` is `41` with remainder
+  `2`, and the remainder is thrown away.
+
+**4. Why `BigInt` everywhere?**
+
+Ordinary JavaScript numbers lose accuracy once they get very large
+(past about 9 quadrillion). In Part 1, typing big digits and multiplying
+can make enormous display numbers in just 3 presses, and the final sum
+has to be exact. `BigInt` is JavaScript's "whole numbers as big as you
+like" type. BigInt values are written with an `n` on the end — `0n`,
+`10n`, `9999n` — and they only mix with other BigInts, which is why the
+code is careful to convert everything with `BigInt(...)`. At the end,
+`.toString()` turns the BigInt answer back into text for printing.
+
+**5. Part 1 — explore press by press, like ripples in a pond.**
+
+```js
+const seen = new Set([0n]);
+let frontier = [0n];
+
+for (let depth = 0; depth < maxPresses; depth++) {
+  const nextFrontier = [];
+
+  for (const value of frontier) {
+    for (const button of buttons) {
+      const next = button(value);
+
+      if (!seen.has(next)) {
+        seen.add(next);
+        nextFrontier.push(next);
+      }
+    }
+  }
+
+  frontier = nextFrontier;
+  if (frontier.length === 0) break;
+}
+```
+
+- `seen` is a `Set` — a collection that remembers everything put into
+  it and can quickly answer "have I seen this before?" It starts with
+  just `0n`, the starting display.
+- `frontier` is the list of display numbers first reached on the
+  previous press. It also starts as just `[0n]`: before any presses, we
+  are at `0`. Think of ripples spreading from a stone in a pond: the
+  frontier is the newest ring of the ripple.
+- Each time round the outer loop is one more button press (`depth`
+  counts the presses, up to `maxPresses`, which is `3` here). For every
+  value in the frontier, the code tries every button on it.
+- If a press produces a number that is already in `seen`, it is ignored:
+  that number was already reachable in fewer presses, and counting it
+  again would double-count it in the sum. Only brand-new numbers are
+  added to `seen` and put in `nextFrontier`, ready to be expanded by
+  the next press.
+- After 3 rounds (or sooner, if a round discovers nothing new), every
+  number reachable in up to 3 presses is sitting in `seen`, each exactly
+  once. The answer is just their sum, added up one by one.
+
+Exploring level by level like this — all the 1-press numbers, then all
+the 2-press numbers, then all the 3-press numbers — is called
+**breadth-first search**, or BFS for short. "Breadth" means it spreads
+out wide across everything reachable in a given number of steps before
+going any deeper.
+
+**6. Part 2 — no press limit, but a 4-digit display.**
+
+```js
+const seen = new Set([0n]);
+const queue = [0n];
+let total = 0n;
+
+// The queue grows as we discover new values.
+for (let head = 0; head < queue.length; head++) {
+  const value = queue[head];
+
+  for (const button of buttons) {
+    const next = button(value);
+
+    // Overflow means no change; already-seen values need no exploration.
+    if (next > 9999n || seen.has(next)) continue;
+
+    seen.add(next);
+    queue.push(next);
+    total += next;
+  }
+}
+```
+
+Part 2 builds the same button recipes again (the code repeats that part
+rather than sharing it), then explores differently:
+
+- Instead of press-by-press rings, there is one long **queue** — a line
+  of numbers waiting to be explored, like people in a queue at a shop.
+  Newly discovered numbers join the back of the line (`queue.push(...)`),
+  and `head` is an index that walks along the line from the front. The
+  loop keeps going while `head` has not caught up with the end of the
+  queue — and since exploring a number can add more numbers to the back,
+  the queue grows as it is worked through. When `head` finally reaches
+  the end, everything reachable has been explored, and the loop stops
+  on its own. No press limit is needed.
+- Using a `head` index instead of removing items from the front of the
+  list is a small speed trick: removing the first item of a long list
+  makes JavaScript shuffle everything else along, while just moving an
+  index costs nothing.
+- The display limit is the `next > 9999n` check: if a press would show
+  more than 4 digits, that result is skipped entirely (`continue` means
+  "skip to the next button"). It is not added to `seen` or the queue,
+  so the search never wanders into numbers the display cannot show.
+- `seen` matters even more here than in Part 1. Buttons like `bksp` and
+  divide can take the display *backwards* to numbers already visited,
+  and without `seen` the search would loop forever, pressing buttons
+  back and forth. With `seen`, each number is explored exactly once,
+  and since there are only 10000 possible displays (`0` to `9999`), the
+  search is guaranteed to finish.
+- The sum is kept as it goes: each newly discovered number is added to
+  `total` straight away, instead of adding up `seen` at the end like
+  Part 1 does. The starting `0` adds nothing, so it does not matter
+  that it is never added.
+
+## Day 6 — lights on a foggy airfield
+
+### What the puzzle asked, in plain words
+
+An airfield has lights arranged in a square grid, but the visibility is
+so bad that I cannot see the grid. All I am given is, for each light,
+which other lights it is directly connected to — its immediate
+neighbours in the grid. Each light has an ID number, and the input is
+lines like `12-5,13,20`, meaning "light 12 is connected to lights 5, 13
+and 20".
+
+- **Part 1 (`findMiddleLight`):** find the light in the exact middle of
+  the grid, using only those connections.
+- **Part 2 (`findLightCoordinates`):** find the real `(x, y)`
+  coordinates of one particular light — ID `2026`. To pin the grid down
+  in the real world, I am told the coordinates of three other lights:
+  light `1` is at `(47, 30)`, light `2` is at `(29, 59)`, and light `3`
+  is at `(56, 35)`. Those three known points are written into the code
+  as the `anchors`.
+
+### How the code does it — `06/index.mjs`
+
+**1. Build a map of connections — a "graph".**
+
+```js
+const graph = new Map();
+
+function addLight(id) {
+  if (!graph.has(id)) graph.set(id, new Set());
+}
+
+for (const line of input.trim().split(/\r?\n/)) {
+  if (!line.trim()) continue;
+
+  const [left, right = ""] = line.trim().split("-");
+  const id = left.trim();
+  addLight(id);
+
+  for (const neighbor of right.split(",").map(s => s.trim())) {
+    if (!neighbor) continue;
+
+    addLight(neighbor);
+    graph.get(id).add(neighbor);
+    graph.get(neighbor).add(id);
+  }
+}
+```
+
+A **graph** is just a set of things (here, lights) and the connections
+between them — like a map of towns and the roads joining them. The code
+stores it as a `Map`, which is a lookup table: give it a light's ID, and
+it hands back that light's set of neighbours. Each neighbour list is a
+`Set`, so the same neighbour can never be recorded twice.
+
+- Each input line is split at the `-`: the left part is the light's own
+  ID, the right part is its neighbours, split again at the commas.
+  `.map(s => s.trim())` tidies spaces off each neighbour ID. The IDs
+  stay as text (`"12"`, not `12`), which is fine because they are only
+  ever used as labels to look things up.
+- The important detail is that every connection is recorded **both
+  ways**: `graph.get(id).add(neighbor)` and
+  `graph.get(neighbor).add(id)`. If light 12 says it connects to light
+  5, then light 5 connects back to light 12, even if light 5's own line
+  does not mention it. A graph where connections work both ways like
+  this is called **undirected** — the roads have no one-way signs.
+- `addLight` makes sure a light exists in the map before anything is
+  added to its neighbour set, so a light that only ever appears as
+  somebody else's neighbour still gets its own entry.
+
+Part 2 builds the graph again with the same code, rather than sharing
+Part 1's copy.
+
+**2. Find the four corners by counting neighbours.**
+
+```js
+const corners = [...graph.keys()].filter(
+  id => graph.get(id).size === 2
+);
+```
+
+In a square grid, a corner light touches only 2 neighbours (one along
+each edge), a light on the edge but not in a corner touches 3, and a
+light in the middle touches 4. So the corners are exactly the lights
+whose neighbour set has size `2`. `[...graph.keys()]` turns the map's
+IDs into a list, and `.filter(...)` keeps only the ones passing the
+test. The code checks there are exactly 4 corners and stops with an
+error if not — a sanity check that the input really is a square grid.
+(There is one special case first: if there is only a single light, it
+is trivially the middle one.)
+
+**3. Measure distances by spreading outwards — BFS again.**
+
+```js
+function distancesFrom(start) {
+  const distances = new Map([[start, 0]]);
+  const queue = [start];
+
+  for (let head = 0; head < queue.length; head++) {
+    const current = queue[head];
+
+    for (const neighbor of graph.get(current)) {
+      if (distances.has(neighbor)) continue;
+
+      distances.set(neighbor, distances.get(current) + 1);
+      queue.push(neighbor);
+    }
+  }
+
+  return distances;
+}
+```
+
+This works out how many steps it takes to walk from `start` to every
+other light, moving from neighbour to neighbour. It is the same
+breadth-first search as Day 5, with the same growing queue and `head`
+index:
+
+- The starting light is distance `0` from itself.
+- Lights are taken from the front of the queue one at a time. Each
+  neighbour that has not been reached yet is one step further away than
+  the light we came from (`distances.get(current) + 1`), gets that
+  distance recorded, and joins the back of the queue to be explored
+  later.
+- Because the queue is explored in the order lights were discovered,
+  lights are always reached by the shortest possible route first — the
+  ripples-in-a-pond idea from Day 5. The first time the search reaches
+  a light *is* the shortest distance to it, so once a light has a
+  distance recorded, it is never looked at again
+  (`if (distances.has(neighbor)) continue;`).
+
+Note that this distance is "steps along the grid" — across and down,
+never diagonal. Walking from one corner of a chessboard to the opposite
+corner takes 14 steps this way (7 across + 7 down), even though a
+straight diagonal line would be shorter. That kind of distance is
+sometimes called Manhattan distance, after walking city blocks.
+
+**4. Part 1 — the middle light is equally far from all four corners.**
+
+```js
+const cornerDistances = corners.map(distancesFrom);
+
+for (const id of graph.keys()) {
+  const distance = cornerDistances[0].get(id);
+
+  if (
+    distance !== undefined &&
+    cornerDistances.every(distances => distances.get(id) === distance)
+  ) {
+    return id;
+  }
+}
+```
+
+- `corners.map(distancesFrom)` runs the distance-measuring search once
+  from each of the four corners, giving four distance tables.
+- Then every light is checked: is its distance from corner 1 the same
+  as its distance from corner 2, corner 3 and corner 4? `.every(...)`
+  means "this must be true for all four tables".
+- Only the exact centre of a square grid is the same walking distance
+  from all four corners, so the first light passing that test is the
+  middle light, and its ID is the answer. If none passes, the code
+  stops with an error rather than guessing.
+
+**5. Part 2 — first, check it really is a square, and pick two corners.**
+
+```js
+const width = Math.sqrt(graph.size);
+
+if (!Number.isInteger(width) || width < 2) {
+  throw new Error("Expected a square grid with at least 2 rows");
+}
+
+const side = width - 1;
+```
+
+If the grid is square, the number of lights is a square number, so
+`Math.sqrt` (square root — the number that multiplied by itself gives
+the total) gives the number of lights along each side: 100 lights means
+a 10-by-10 grid. `Number.isInteger(width)` checks that came out as a
+whole number. `side` is the walking distance from one corner to the
+next corner along the edge: in a 10-wide grid that is 9 steps, because
+10 lights in a row have 9 gaps between them — like fence posts and the
+spaces between them.
+
+```js
+const cornerA = corners[0];
+const distancesA = bfs(cornerA);
+
+const cornerB = corners.find(
+  id => id !== cornerA && distancesA.get(id) === side
+);
+```
+
+The code picks any corner and calls it corner A, measures distances
+from it (the same BFS, here named `bfs`), then looks for the corner
+that is exactly `side` steps away. That must be a neighbouring corner
+along the same edge — the diagonally opposite corner is twice as far
+(`2 × side` steps), so it cannot be confused with it. `.find(...)`
+returns the first item in the list passing the test.
+
+**6. Part 2 — turn two distances into a position.**
+
+```js
+const distancesB = bfs(cornerB);
+const positions = new Map();
+
+for (const id of graph.keys()) {
+  const distanceA = distancesA.get(id);
+  const distanceB = distancesB.get(id);
+
+  // distanceA = x + y
+  // distanceB = side - x + y
+  const x = (distanceA - distanceB + side) / 2;
+  const y = distanceA - x;
+
+  positions.set(id, [x, y]);
+}
+```
+
+Now pretend corner A is at position `(0, 0)` and corner B is at
+`(side, 0)` — the bottom-left and bottom-right of a map we are drawing
+ourselves. A light at position `(x, y)` on this homemade map is:
+
+- `x + y` steps from corner A (`x` steps across, `y` steps up), and
+- `(side - x) + y` steps from corner B (`side - x` steps back across,
+  plus `y` steps up).
+
+That gives two equations with two unknowns, `x` and `y`, and the code
+solves them. Subtracting the second equation from the first cancels the
+`y` out and leaves `distanceA - distanceB = 2x - side`, which rearranges
+to `x = (distanceA - distanceB + side) / 2`. Once `x` is known, `y` is
+just what is left of `distanceA`: `y = distanceA - x`.
+
+So from nothing but connection lists, every light now has a position on
+the homemade map. The catch: this map might be rotated or flipped
+compared to the real world, and its `(0, 0)` is corner A rather than
+wherever the real coordinates start. That is what the anchors fix.
+
+**7. Part 2 — line the homemade map up with the real world.**
+
+```js
+for (const swap of [false, true]) {
+  for (const signX of [1, -1]) {
+    for (const signY of [1, -1]) {
+      function orient([x, y]) {
+        return swap
+          ? [signX * y, signY * x]
+          : [signX * x, signY * y];
+      }
+      // ... check this orientation against the anchors ...
+    }
+  }
+}
+```
+
+Think of the homemade map drawn on a transparent sheet. To lay it over
+the real map, I might need to rotate the sheet (0, 90, 180 or 270
+degrees) and possibly flip it over. That makes 8 possible orientations
+in total, and the three loops try all 8:
+
+- `swap` says whether the axes trade places — turning the sheet 90
+  degrees swaps what was "across" with what was "up".
+- `signX` and `signY` are each either `1` (keep that direction) or `-1`
+  (reverse it — counting left instead of right, or down instead of up).
+- `orient([x, y])` applies one combination: maybe swap, then flip each
+  axis if its sign is `-1`. The `swap ? ... : ...` shape is a ternary —
+  a compact if/else that picks the first value when `swap` is true and
+  the second when it is false.
+
+For each orientation, the code works out how far the sheet then needs
+to slide to line up with reality, using the first anchor light:
+
+```js
+const [firstId, [anchorX, anchorY]] = anchorEntries[0];
+const [firstX, firstY] = orient(positions.get(firstId));
+
+const offsetX = anchorX - firstX;
+const offsetY = anchorY - firstY;
+```
+
+The offset is simply "real position minus homemade position" for that
+one light. Then it checks the other anchors: after applying the same
+orientation and the same slide, do lights `2` and `3` also land exactly
+on their known coordinates? `.every(...)` again means all of them must
+match. Three known points are plenty to rule out 7 of the 8
+orientations — only the true alignment makes all three land correctly.
+
+When an orientation passes, the code applies that same orientation and
+slide to light `2026` and returns its real coordinates, which are
+printed joined with a comma, like `x,y`. If no orientation matches all
+the anchors, it stops with an error instead of printing a guess.
 
 ## Notes
 
