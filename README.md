@@ -19,6 +19,7 @@ Puzzles: https://adventofcode.com/2026
 | 4 | Dec 4, 2026 | Found the shortest repeating colour pattern that could make each misfigured barcode (with `?` for unknown colours), added those pattern lengths up, then did the same treating the whole input as one big barcode. |
 | 5 | Dec 6, 2026 | Pressed the buttons on the elves' fancy microwave in every possible way — first up to 3 presses, then with no press limit but nothing over 9999 — and added up every different number the display could show. |
 | 6 | Dec 6, 2026 | Rebuilt a square grid of airfield lights from just their connections — found the middle light (Part 1), then worked out the real coordinates of light 2026 using three lights whose coordinates were known (Part 2). |
+| 7 | Dec 7, 2026 | Followed location clues (exact coordinates, offsets from other things, and halfway-between clues) to find the `SHOVEL` (Part 1), then rewrote every clue as an equation to pin down `X`, even where clues pointed backwards or unknowns were tangled together (Part 2). |
 
 ## How to run
 
@@ -37,6 +38,7 @@ node 03/index.mjs
 node 04/index.mjs
 node 05/index.mjs
 node 06/index.mjs
+node 07/index.mjs
 ```
 
 ## Day 1 — counting numbers
@@ -1136,6 +1138,369 @@ When an orientation passes, the code applies that same orientation and
 slide to light `2026` and returns its real coordinates, which are
 printed joined with a comma, like `x,y`. If no orientation matches all
 the anchors, it stops with an error instead of printing a guess.
+
+## Day 7 — finding the shovel, then X
+
+### What the puzzle asked, in plain words
+
+The input is a list of clues about where named things are. Every name is
+written in capital letters, and every clue has one of three shapes:
+
+- `NAME is at 3,-2` — this thing is at exactly those coordinates.
+  Coordinates are a pair of numbers, `(x, y)`: how far across, then how
+  far up. Either number can be negative.
+- `NAME is 4,1 from OTHER` — this thing is that far across and that far
+  up from some other named thing. So if I knew where `OTHER` was, I
+  would add `4` to its `x` and `1` to its `y` to get `NAME`. (Those
+  example numbers are just to show the shape — the real ones are in the
+  input.)
+- `NAME is between A and B` — this thing is exactly halfway between two
+  other named things: the midpoint of `A` and `B`.
+
+- **Part 1 (`findShovel`):** work out the coordinates of the thing
+  called `SHOVEL`, following the clues from thing to thing until I reach
+  clues that give exact coordinates.
+- **Part 2 (`findLocation`):** work out the coordinates of the thing
+  called `X`. This time the code does not assume the clues form a neat
+  chain I can simply follow — a clue might be written "backwards"
+  (telling me where something else is relative to `X`, rather than where
+  `X` is), or several unknowns might be tangled together so that no
+  single clue settles any one of them on its own. So Part 2 treats every
+  clue as an equation and solves the equations.
+
+### How the code does it — `07/index.mjs`
+
+**1. Part 1 — read the clues into a lookup table.**
+
+```js
+const instructions = new Map();
+
+for (const line of input.trim().split(/\r?\n/)) {
+  const text = line.trim();
+  if (!text) continue;
+
+  let match;
+
+  if ((match = text.match(/^([A-Z]+) is at ([+-]?\d+),([+-]?\d+)$/))) {
+    instructions.set(match[1], {
+      type: "at",
+      x: Number(match[2]),
+      y: Number(match[3]),
+    });
+  } else if (
+    (match = text.match(
+      /^([A-Z]+) is ([+-]?\d+),([+-]?\d+) from ([A-Z]+)$/
+    ))
+  ) {
+    instructions.set(match[1], {
+      type: "offset",
+      dx: Number(match[2]),
+      dy: Number(match[3]),
+      from: match[4],
+    });
+  } else if (
+    (match = text.match(/^([A-Z]+) is between ([A-Z]+) and ([A-Z]+)$/))
+  ) {
+    instructions.set(match[1], {
+      type: "between",
+      a: match[2],
+      b: match[3],
+    });
+  } else {
+    throw new Error(`Invalid instruction: ${text}`);
+  }
+}
+```
+
+The input file is read as one big piece of text, trimmed, and split into
+lines. Each line is tested against three patterns, one per clue shape.
+A pattern like `/^([A-Z]+) is at ([+-]?\d+),([+-]?\d+)$/` is a
+**regular expression** — a template for text. Reading it piece by piece:
+
+- `^` and `$` mean "start of the line" and "end of the line", so the
+  whole line has to fit the template, not just part of it.
+- `([A-Z]+)` means "one or more capital letters". The round brackets
+  make it a **capture group**: whatever text matches there is remembered
+  so the code can use it. That is how the name is picked out.
+- `([+-]?\d+)` means "a whole number, maybe with a `+` or `-` sign in
+  front". `\d` is any digit, `+` after it means one or more digits, and
+  `[+-]?` means an optional sign — the `?` means "zero or one of the
+  thing before it".
+
+`.match(...)` returns the captured pieces as a list, or `null` (nothing)
+if the line does not fit. `match[0]` is the whole line, `match[1]` is
+the first capture group (the name), `match[2]` the second, and so on.
+The numbers come out as text, so `Number(...)` turns them into real
+numbers the code can do maths with.
+
+Each clue is stored in a `Map` — a lookup table — under its name, as a
+small object recording which shape it was (`type: "at"`, `"offset"` or
+`"between"`) plus the numbers or other names it mentioned. `dx` and `dy`
+are short for "difference in x" and "difference in y": how far to move
+across and up. If a line fits none of the three shapes, the code stops
+with an error naming the line, rather than quietly ignoring a clue it
+did not understand.
+
+**2. Part 1 — follow the chain with recursion.**
+
+```js
+const memo = new Map();
+const visiting = new Set();
+
+function resolve(name) {
+  if (memo.has(name)) return memo.get(name);
+  if (visiting.has(name)) {
+    throw new Error(`Circular dependency involving ${name}`);
+  }
+
+  const instruction = instructions.get(name);
+  if (!instruction) {
+    throw new Error(`Missing instruction for ${name}`);
+  }
+
+  visiting.add(name);
+  let result;
+
+  switch (instruction.type) {
+    case "at":
+      result = [instruction.x, instruction.y];
+      break;
+
+    case "offset": {
+      const [x, y] = resolve(instruction.from);
+      result = [x + instruction.dx, y + instruction.dy];
+      break;
+    }
+
+    case "between": {
+      const [ax, ay] = resolve(instruction.a);
+      const [bx, by] = resolve(instruction.b);
+      result = [(ax + bx) / 2, (ay + by) / 2];
+      break;
+    }
+  }
+
+  visiting.delete(name);
+  memo.set(name, result);
+  return result;
+}
+
+return resolve("SHOVEL").join(",");
+```
+
+`resolve(name)` answers "where is this thing?" — and the trick is that
+it can call **itself**. A function that calls itself is called
+**recursive**, and it works like asking a chain of people: "Where is the
+shovel?" — "It's 4 across and 1 up from the bucket, go ask where the
+bucket is." Each answer depends on a smaller question, until somebody
+finally says "it's at exactly these coordinates" and the answers can be
+built back up. The three cases:
+
+- `"at"` is the end of the chain: the coordinates are right there.
+- `"offset"` first resolves the other thing (`resolve(instruction.from)`
+  is the recursive call), then adds `dx` to its `x` and `dy` to its `y`.
+  `const [x, y] = ...` is **destructuring**: it unpacks a two-item list
+  into two variables in one step.
+- `"between"` resolves both ends and averages them: the midpoint's `x`
+  is halfway between the two `x` values, `(ax + bx) / 2`, and likewise
+  for `y`. (That can land on a half, like `2.5`, which is fine.)
+
+Two safety nets keep the recursion honest:
+
+- `memo` is a notebook of answers already worked out. Before doing any
+  work, `resolve` checks the notebook and returns the saved answer if
+  there is one, so a thing that many clues depend on is only worked out
+  once. Saving answers like this is called **memoisation** — it is
+  where the name `memo` comes from.
+- `visiting` is the set of names currently being worked out, like a
+  trail of breadcrumbs. If `resolve` is asked for a name that is already
+  on the trail, the clues loop back on themselves ("A depends on B, B
+  depends on A") and would recurse forever, so the code stops with a
+  "circular dependency" error instead. Each name is removed from
+  `visiting` once its answer is known.
+
+Finally, `resolve("SHOVEL")` gives a pair like `[x, y]`, and
+`.join(",")` glues it into text like `x,y` for printing.
+
+**3. Part 2 — turn every clue into an equation.**
+
+Part 2 starts over and reads the same lines with the same three
+patterns, but instead of storing clues to follow, it rewrites each one
+as an equation. An equation here says: some named locations, each
+multiplied by a number, add up to a known pair of coordinates. The
+multiplier in front of a location is called its **coefficient** — in
+`2 × Z`, the coefficient of `Z` is `2`. The three shapes become:
+
+- `A is at 3,-2` becomes just `A = (3, -2)`: coefficient `1` for `A`,
+  right-hand side `(3, -2)`. (The right-hand side of an equation is
+  often shortened to **rhs** in code.)
+- `A is 4,1 from B` becomes `A - B = (4, 1)`: coefficient `1` for `A`
+  and `-1` for `B`. Moving `B` to the left side is what makes the clue
+  usable in either direction — if `A` were known and `B` unknown, the
+  same equation still pins `B` down.
+- `Z is between A and B` means `Z` is the average of `A` and `B`, which
+  multiplied through by 2 becomes `2Z - A - B = (0, 0)`. Doubling
+  avoids halves: coefficients `2`, `-1`, `-1`, right-hand side zero.
+
+```js
+const equations = [];
+const addEquation = (terms, x, y) => {
+  const coefs = new Map();
+  for (const [name, c] of terms) coefs.set(name, (coefs.get(name) ?? 0) + c);
+  for (const [name, c] of coefs) if (c === 0) coefs.delete(name);
+  equations.push({ coefs, rhs: [x, y], unknown: coefs.size });
+};
+```
+
+`addEquation` takes a list of `[name, coefficient]` pairs and tidies
+them: if the same name appears twice its coefficients are added
+together (`?? 0` means "use 0 if there is nothing stored yet"), and any
+name whose coefficient ends up `0` is dropped, because `0 × anything`
+contributes nothing. Each equation is stored with its coefficients, its
+right-hand side, and `unknown`: how many different names it mentions —
+that count drives the next step.
+
+The code also builds a reverse index, `uses`: for each name, the list
+of equations that mention it. That way, when a location becomes known,
+the code can go straight to the equations it affects instead of
+searching through all of them.
+
+**4. Part 2, phase 1 — solve whatever has only one unknown left.**
+
+```js
+const known = new Map();
+const queue = equations.filter((eq) => eq.unknown === 1);
+
+while (queue.length) {
+  const eq = queue.pop();
+  if (eq.unknown !== 1) continue;
+
+  let [x, y] = eq.rhs;
+  let name, coef;
+  for (const [n, c] of eq.coefs) {
+    const p = known.get(n);
+    if (p) {
+      x -= c * p[0];
+      y -= c * p[1];
+    } else {
+      name = n;
+      coef = c;
+    }
+  }
+
+  known.set(name, [x / coef, y / coef]);
+  for (const other of uses.get(name)) {
+    if (--other.unknown === 1) queue.push(other);
+  }
+}
+```
+
+This is like a crossword: fill in any answer that is forced, and each
+filled answer may force another. An equation with exactly one unknown
+name left is forced — everything else in it is known, so the unknown
+has only one possible value. The code keeps a **queue** (a to-do list)
+of such equations, starting with the ones that mention a single name,
+which are the plain `is at` clues.
+
+For each equation taken off the queue, it starts from the right-hand
+side and subtracts the contribution of every known name
+(`x -= c * p[0]` means "take `c` times that thing's known `x` away from
+the total"). What is left must equal `coef × (the unknown location)`,
+so dividing by `coef` gives the location itself. That division is why
+the direction of the clue does not matter: whether the unknown's
+coefficient is `1`, `-1` or `2`, the same step solves for it.
+
+The newly known name is recorded, and every equation mentioning it has
+its `unknown` count ticked down by one (`--other.unknown`). Any
+equation that drops to exactly one unknown joins the queue. The
+`if (eq.unknown !== 1) continue;` guard skips equations that were
+queued earlier but have since been overtaken — by the time they are
+reached, their last unknown may already be known.
+
+If `X` gets pinned down this way, the code formats and returns it. The
+formatting rounds to 6 decimal places (`toFixed(6)`) to tidy away tiny
+floating-point dust — computers store decimals approximately, so a
+clean answer can come out as something like `2.9999999998` — and the
+`+ 0` turns a possible `-0` into plain `0`.
+
+**5. Part 2, phase 2 — untangle the rest all at once.**
+
+If phase 1 finishes and `X` is still unknown, `X` must be tangled up
+with other unknowns in a knot where no single equation has just one
+unknown. The fallback collects that whole knot: starting from `X`, it
+walks from name to equation to name (using a `stack`, a last-in
+first-out to-do list) gathering every equation connected to `X` and
+every still-unknown name in them. Names already known in phase 1 are
+left out — their values get substituted in directly.
+
+Then it solves the knot's equations **simultaneously** — all at the
+same time, the way you would solve a pair like "a + b = 10, a − b = 2"
+together rather than one at a time. The method is **Gaussian
+elimination**: write the equations as a grid of numbers (a **matrix**),
+one row per equation and one column per unknown name, then repeatedly
+use one row to wipe a name out of all the other rows until each row
+mentions a single name, whose value can then be read off. `X` is
+deliberately put in the **last** column, and each row carries two
+right-hand-side numbers — the `x` answer and the `y` answer — because
+the same coefficients apply to both coordinates, so both can be solved
+in the same pass.
+
+```js
+const EPS = 1e-9;
+let r = 0;
+let targetRow = -1;
+for (let c = 0; c < n && r < rows.length; c++) {
+  let best = r;
+  for (let i = r + 1; i < rows.length; i++) {
+    if (Math.abs(rows[i][c]) > Math.abs(rows[best][c])) best = i;
+  }
+  if (Math.abs(rows[best][c]) < EPS) continue;
+
+  [rows[r], rows[best]] = [rows[best], rows[r]];
+  const pivot = rows[r][c];
+  for (let j = c; j < n + 2; j++) rows[r][j] /= pivot;
+
+  for (let i = 0; i < rows.length; i++) {
+    const factor = rows[i][c];
+    if (i === r || factor === 0) continue;
+    for (let j = c; j < n + 2; j++) rows[i][j] -= factor * rows[r][j];
+  }
+
+  if (c === n - 1) targetRow = r;
+  r++;
+}
+```
+
+Column by column (`c`), the code looks for a **pivot**: a row to use as
+the lever for wiping that column's name out of every other row. It
+picks the row with the largest number in that column (`Math.abs` is the
+absolute value — size ignoring sign), because dividing by a bigger
+number keeps rounding errors smaller; swapping rows like this is called
+**partial pivoting**. If even the largest is below `EPS` (a tiny
+threshold, `1e-9` meaning 0.000000001), the column is effectively all
+zeros and is skipped — that name cannot be separated out.
+
+Once a pivot row is chosen, the whole row is divided by the pivot
+number so that spot becomes exactly `1`. Then, for every other row, the
+code subtracts the right multiple of the pivot row to make that row's
+entry in this column `0` — that is the "wiping out" step, and it is
+safe because subtracting a multiple of one true equation from another
+keeps the second equation true. Row by row, column by column, the grid
+is simplified until each surviving row says something like
+"1 × (one name) = (its coordinates)".
+
+Because `X` is in the last column, the moment that column gets a pivot,
+the pivot row is the one that determines `X`, so the code remembers it
+as `targetRow` and reads the coordinates from the end of that row. If
+the last column never gets a pivot, the clues genuinely do not pin `X`
+down to one place, and the code says so with an error instead of
+guessing.
+
+So Part 1 follows the clues like a chain of directions to the shovel,
+while Part 2 rewrites every clue as an equation — first solving
+whatever is forced one step at a time, and only if `X` is still tangled
+up, untangling its whole group of equations at once. The program prints
+both answers, labelled `Location of SHOVEL:` and `Location of X:`.
 
 ## Notes
 
