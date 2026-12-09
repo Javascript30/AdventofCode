@@ -20,6 +20,7 @@ Puzzles: https://adventofcode.com/2026
 | 5 | Dec 6, 2026 | Pressed the buttons on the elves' fancy microwave in every possible way — first up to 3 presses, then with no press limit but nothing over 9999 — and added up every different number the display could show. |
 | 6 | Dec 6, 2026 | Rebuilt a square grid of airfield lights from just their connections — found the middle light (Part 1), then worked out the real coordinates of light 2026 using three lights whose coordinates were known (Part 2). |
 | 7 | Dec 7, 2026 | Followed location clues (exact coordinates, offsets from other things, and halfway-between clues) to find the `SHOVEL` (Part 1), then rewrote every clue as an equation to pin down `X`, even where clues pointed backwards or unknowns were tangled together (Part 2). |
+| 8 | Dec 8, 2026 | Worked out a password hidden far inside a word that keeps growing from a short seed word — first at the given starting position (Part 1), then 100 trillion characters further along (Part 2) — without ever building the giant word, by tracing each wanted character backwards to the seed. |
 
 ## How to run
 
@@ -39,6 +40,7 @@ node 04/index.mjs
 node 05/index.mjs
 node 06/index.mjs
 node 07/index.mjs
+node 08/index.mjs
 ```
 
 ## Day 1 — counting numbers
@@ -1501,6 +1503,193 @@ while Part 2 rewrites every clue as an equation — first solving
 whatever is forced one step at a time, and only if `X` is still tangled
 up, untangling its whole group of equations at once. The program prints
 both answers, labelled `Location of SHOVEL:` and `Location of X:`.
+
+## Day 8 — a password far inside a growing word
+
+### What the puzzle asked, in plain words
+
+The input gives three things: a short **seed** word (the starting word),
+a **password start** (a position in a much longer word that grows out of
+that seed), and a **password length** (how many characters to read).
+
+- **Part 1:** read that many characters starting at the given position.
+- **Part 2:** do the same, but starting 100 trillion
+  (100,000,000,000,000) characters further along.
+
+The growing word is far too long to actually build — especially in
+Part 2, where the password sits over 100 trillion characters in. So
+instead of building the word forwards, the code works **backwards**:
+for each character it needs, it works out which earlier character that
+character was copied from, again and again, until it lands back inside
+the original seed word, where the letter can simply be read off.
+
+### How the code does it — `08/index.mjs`
+
+Both parts call one function, `getPassword`. Part 1 calls it as-is;
+Part 2 passes an extra offset of `100000000000000n`, which is added to
+the starting position. Everything else is identical.
+
+**1. Read the seed, start and length out of the input.**
+
+```js
+const seed = input.match(/Seed:\s*([a-z]+)/i)?.[1];
+const startText = input.match(/Password start:\s*(\d+)/i)?.[1];
+const lengthText = input.match(/Password length:\s*(\d+)/i)?.[1];
+```
+
+Each line uses a **regular expression** (a pattern for searching text).
+`/Seed:\s*([a-z]+)/i` means: find the word `Seed`, then a colon, then
+any amount of whitespace (`\s*`), then capture one or more letters
+(`[a-z]+` — the round brackets mean "remember this part"). The `i` at
+the end makes the search case-insensitive, so `seed:` would match too.
+`\d+` does the same job for digits. `?.[1]` takes the remembered part,
+or gives `undefined` (nothing) if the pattern was not found — and the
+next lines throw an error if anything is missing, rather than carrying
+on with bad data.
+
+**2. Use `BigInt` for the huge positions.**
+
+```js
+const originalStart = BigInt(startText);
+const start = originalStart + startOffset;
+const length = Number(lengthText);
+const seedLength = BigInt(seed.length);
+```
+
+A `BigInt` is JavaScript's type for whole numbers too big to store
+exactly as ordinary numbers; you write one with an `n` on the end, like
+`100000000000000n`. Ordinary numbers start losing exactness past about
+9 quadrillion, and positions here are already in the trillions before
+any arithmetic — so every position, length-of-word and step count in
+this file is a `BigInt`, to keep every digit exact. The password length
+stays an ordinary `Number`, because it is just "how many characters to
+print" and is checked with `Number.isSafeInteger` to make sure it is a
+sensible whole number. `BigInt`s and ordinary numbers cannot be mixed
+in arithmetic, which is why the code converts back and forth explicitly
+(`BigInt(i)`, `Number(index)`) wherever the two meet.
+
+**3. The word grows in blocks of 1, 2, 3, 4, … characters.**
+
+```js
+const triangular = n => (n * (n + 1n)) / 2n;
+```
+
+After the seed, the word grows one **block** at a time: the first block
+adds 1 character, the next adds 2, then 3, and so on. So after block
+number `n`, the total number of added characters is
+`1 + 2 + … + n`. That sum is called a **triangular number**, and there
+is a shortcut formula for it: `n × (n + 1) / 2`. For example,
+`1 + 2 + 3 + 4 = 10`, and `4 × 5 / 2 = 10`. The code needs this
+constantly, because it tells you exactly where each block starts and
+ends without counting through them one by one: block `n` occupies the
+positions from `seedLength + triangular(n - 1)` up to (but not
+including) `seedLength + triangular(n)`.
+
+Each block is also made of **earlier characters in reverse order**.
+Block `n` copies the characters at positions `n - 1` through
+`2n - 2` (counting from 0, as JavaScript does), but backwards — the
+last of those first. That copying rule is the whole secret of the
+puzzle, and step 5 below is where the code uses it.
+
+**4. Find which block a position falls in — `findStep`.**
+
+```js
+function findStep(distance) {
+  let low = 1n;
+  let high = 1n;
+
+  while (triangular(high) < distance) {
+    low = high + 1n;
+    high *= 2n;
+  }
+
+  while (low < high) {
+    const mid = (low + high) / 2n;
+    if (triangular(mid) < distance) {
+      low = mid + 1n;
+    } else {
+      high = mid;
+    }
+  }
+
+  return low;
+}
+```
+
+Given a distance into the grown part of the word, this finds the
+smallest block number whose triangular number reaches at least that
+far — in other words, the block that position belongs to. It works in
+two phases. First it **doubles** a guess (`high *= 2n`) until it has
+overshot, remembering the last too-small guess in `low`; doubling gets
+into the right neighbourhood in very few tries even when the answer is
+in the millions, which it is when positions are in the trillions. Then
+it does a **binary search**: look at the midpoint between `low` and
+`high`, and throw away whichever half cannot contain the answer,
+halving the gap each time until `low` and `high` meet on the exact
+block. It is the same idea as guessing a number by always asking
+"higher or lower?" about the middle of the remaining range.
+
+**5. Trace one character backwards to the seed — `characterAt`.**
+
+```js
+function characterAt(index) {
+  while (index >= seedLength) {
+    const step = findStep(index - seedLength + 1n);
+    const previousLength = seedLength + triangular(step - 1n);
+    const offset = index - previousLength;
+
+    index = 2n * step - 2n - offset;
+  }
+
+  return seed[Number(index)];
+}
+```
+
+This is the heart of the solution. `index` is a position in the grown
+word, counting from 0. While that position is still beyond the seed
+(`index >= seedLength`), the character there was copied from somewhere
+earlier, so the code finds where:
+
+- `findStep(index - seedLength + 1n)` works out which block the
+  position is in (the `+ 1n` converts "how far past the seed" into a
+  1-based distance, which is what the triangular numbers count).
+- `previousLength` is where that block starts: the seed plus all the
+  earlier blocks. `offset` is then how far into the block the position
+  sits — 0 for its first character, 1 for its second, and so on.
+- `index = 2n * step - 2n - offset` applies the copying rule from
+  step 3 in reverse. Because the block copies earlier characters
+  backwards, the block's first character (`offset` 0) came from
+  position `2 × step - 2`, the next from one position earlier, and so
+  on — subtracting `offset` walks backwards through the copied stretch
+  exactly as the block was written forwards.
+
+The new `index` is always much smaller than the old one — roughly the
+square root of it, since block sizes grow by addition while positions
+grow by the triangular formula — so even a position trillions of
+characters in collapses back into the seed in a handful of trips round
+the loop. Once `index` is inside the seed, the loop stops and the
+letter is read directly with `seed[Number(index)]` (converted back to
+an ordinary number, because string positions are ordinary numbers).
+
+**6. Build the password one character at a time.**
+
+```js
+const password = [];
+
+for (let i = 0; i < length; i++) {
+  password.push(characterAt(start - 1n + BigInt(i)));
+}
+
+return password.join('');
+```
+
+The puzzle counts positions from 1 (the first character is position 1),
+while JavaScript counts from 0, so `start - 1n` converts between the
+two. Each password character is traced back to the seed separately and
+collected in a list, then `join('')` glues the list into one string.
+The program prints both answers, labelled `Part 1:` and `Part 2:` —
+the same code both times, with Part 2 simply starting 100 trillion
+characters further into a word that is never actually built.
 
 ## Notes
 
