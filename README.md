@@ -21,6 +21,7 @@ Puzzles: https://adventofcode.com/2026
 | 6 | Dec 6, 2026 | Rebuilt a square grid of airfield lights from just their connections — found the middle light (Part 1), then worked out the real coordinates of light 2026 using three lights whose coordinates were known (Part 2). |
 | 7 | Dec 7, 2026 | Followed location clues (exact coordinates, offsets from other things, and halfway-between clues) to find the `SHOVEL` (Part 1), then rewrote every clue as an equation to pin down `X`, even where clues pointed backwards or unknowns were tangled together (Part 2). |
 | 8 | Dec 8, 2026 | Worked out a password hidden far inside a word that keeps growing from a short seed word — first at the given starting position (Part 1), then 100 trillion characters further along (Part 2) — without ever building the giant word, by tracing each wanted character backwards to the seed. |
+| 9 | Dec 9, 2026 | Repaired a damaged circuit board: worked out each unknown trace from its neighbours (Part 1), then used the fact that all traces form one single loop to settle the rest (Part 2). Explanation below; solution code lands Dec 10. |
 
 ## How to run
 
@@ -1690,6 +1691,52 @@ collected in a list, then `join('')` glues the list into one string.
 The program prints both answers, labelled `Part 1:` and `Part 2:` —
 the same code both times, with Part 2 simply starting 100 trillion
 characters further into a word that is never actually built.
+
+## Day 9 — repairing the circuit board
+
+### What the puzzle asked, in plain words
+
+The soft-serve machine's circuit board is a grid of tiles. `#` is a wall.
+`|`, `-`, `F`, `7`, `L` and `J` are intact traces — each one connects
+exactly two of its four sides (`|` connects up and down, `F` connects
+down and right, and so on). `.` is a damaged trace: it is still a trace
+connecting two sides, but its shape is unknown. A connection needs both
+tiles to agree: if a tile connects to the right, its right-hand neighbour
+must connect to the left.
+
+Part 1 asks for every damaged trace whose shape is forced by those rules,
+then a total "print time" over all traces whose shape is known. Each shape
+has a base time (`|` 2, `-` 3, `F` 5, `7` 7, `L` 11, `J` 13 microseconds),
+multiplied by a position factor: 1 + (tiles above it) + 1000 × (tiles to
+its left).
+
+Part 2 adds one fact: all the traces together form a single closed loop.
+With that, every damaged trace has exactly one possible shape, and the
+print time covers the whole board.
+
+### How it works, in plain words
+
+Think about the *edges* between tiles rather than the tiles themselves.
+Every edge is in one of three states: joined (the trace runs across it),
+cut (it does not), or unknown. Two simple rules then do most of the work:
+
+- If a trace already has two joined sides, its other two sides must be
+  cut — it only connects two sides in total.
+- If a trace already has two cut sides (walls count as cut), its other
+  two sides must be joined.
+
+Applying those rules over and over, until nothing changes, settles every
+trace Part 1 can settle. Each newly decided edge can force its neighbours,
+so the deductions cascade across the board like dominoes.
+
+Part 2 needs the loop rule. If joining two neighbouring path-ends would
+close a small loop that leaves the rest of the board out, that join is
+forbidden — the edge between them must be cut. Cutting it triggers the
+same domino cascade again, and repeating "no early loops" plus the two
+edge rules settles the whole board without guessing.
+
+*Solution code for Day 9 (and Day 10) lands on Dec 10, 2026; this
+explanation was written on Dec 9 so the day's work is recorded.*
 
 ## Notes
 
