@@ -21,7 +21,8 @@ Puzzles: https://adventofcode.com/2026
 | 6 | Dec 6, 2026 | Rebuilt a square grid of airfield lights from just their connections — found the middle light (Part 1), then worked out the real coordinates of light 2026 using three lights whose coordinates were known (Part 2). |
 | 7 | Dec 7, 2026 | Followed location clues (exact coordinates, offsets from other things, and halfway-between clues) to find the `SHOVEL` (Part 1), then rewrote every clue as an equation to pin down `X`, even where clues pointed backwards or unknowns were tangled together (Part 2). |
 | 8 | Dec 8, 2026 | Worked out a password hidden far inside a word that keeps growing from a short seed word — first at the given starting position (Part 1), then 100 trillion characters further along (Part 2) — without ever building the giant word, by tracing each wanted character backwards to the seed. |
-| 9 | Dec 9, 2026 | Repaired a damaged circuit board: worked out each unknown trace from its neighbours (Part 1), then used the fact that all traces form one single loop to settle the rest (Part 2). Explanation below; solution code lands Dec 10. |
+| 9 | Dec 9, 2026 | Repaired a damaged circuit board: worked out each unknown trace from its neighbours (Part 1), then used the fact that all traces form one single loop to settle the rest (Part 2). Solution code landed Dec 10. |
+| 10 | Dec 10, 2026 | Guided robots to their shelters: shortest path for each robot on its own (Part 1), then fewest broadcast moves when every robot in a region must obey the same direction at the same time (Part 2). |
 
 ## How to run
 
@@ -42,6 +43,8 @@ node 05/index.mjs
 node 06/index.mjs
 node 07/index.mjs
 node 08/index.mjs
+node 09/index.mjs
+node 10/index.mjs
 ```
 
 ## Day 1 — counting numbers
@@ -1732,11 +1735,151 @@ so the deductions cascade across the board like dominoes.
 Part 2 needs the loop rule. If joining two neighbouring path-ends would
 close a small loop that leaves the rest of the board out, that join is
 forbidden — the edge between them must be cut. Cutting it triggers the
-same domino cascade again, and repeating "no early loops" plus the two
-edge rules settles the whole board without guessing.
+same domino cascade again.
 
-*Solution code for Day 9 (and Day 10) lands on Dec 10, 2026; this
-explanation was written on Dec 9 so the day's work is recorded.*
+### How the code does it — `09/index.mjs`
+
+**1. Keep every shape a tile could still be, as bits.** A *bit* is a
+single 0-or-1 switch, and a *mask* is a row of those switches packed into
+one number. The six shapes are numbered 0–5, so a tile's *domain* (its
+list of shapes still possible) is a six-bit mask: `ALL = 63` means all
+six switches on, "could be anything", while `1 << index` turns on just
+one switch, "definitely this shape". `<<` shifts a 1 left by `index`
+places. Separately, each shape is also stored as direction bits
+(up 1, right 2, down 4, left 8): `|` is `5` (1 + 4, up and down), `F` is
+`6` (2 + 4, right and down), and so on. `connects[d]` pre-computes, for
+each direction, the mask of shapes that connect that way. The `counts`
+table counts the on-switches in every possible mask (`mask &= mask - 1`
+knocks off the lowest on-switch each time round the loop), so later the
+code can ask "how many shapes are still possible here?" instantly.
+
+**2. `propagate` — the domino cascade.** For each tile and each of its
+four sides, the code works out which shapes are still allowed. If the
+neighbour is a wall or off the board (`j === -1`), only shapes that do
+*not* connect that way survive: `domain &= no`, where `&` keeps only the
+switches on in both masks and `no = ALL ^ yes` flips the yes-mask (`^`
+is "different bits", so against all-ones it means "everything except").
+If there is a neighbour, a shape connecting towards it is allowed only
+if some shape still possible for the neighbour connects back, and a
+shape not connecting is allowed only if some neighbour shape also does
+not connect back. Whenever a domain shrinks, the whole sweep repeats
+(`do ... while (changed)`), because one tile losing options can force
+its neighbours, which force theirs. If any domain becomes `0` — no
+shape left — the board is impossible and `propagate` returns `false`.
+Part 1 is exactly this: propagate once, then add up the print time of
+every tile whose domain has shrunk to a single shape.
+
+**3. Part 2: `checkSingleLoop` forbids small loops.** First it groups
+tiles joined by *forced* edges — edges every remaining shape uses —
+using *union-find*: each tile starts in its own group, `find(x)` follows
+parent pointers up to the group's leader, and joining two groups points
+one leader at the other. If a forced edge joins two tiles already in
+the same group, it closes a loop; unless that group is the whole board,
+that is a forbidden small loop, so the attempt fails. Then, for edges
+that are still optional, if both ends are already in the same forced
+group (smaller than the whole board), using that edge would close a
+small loop, so the connecting shapes are deleted from both tiles'
+domains. Finally it flood-fills from tile 0 through edges that could
+still connect, and fails if some tile can no longer be reached at all.
+
+**4. `search` — guess only where forced to, smallest choice first.** It
+alternates `propagate` and `checkSingleLoop` until neither changes
+anything. If every domain is a single shape, that is a solution. If
+not, it picks the undecided tile with the fewest shapes left (the
+smallest domain bigger than 1 — fewest branches to try), and tries each
+of its shapes in turn on a copy of the domains (`domains.slice()`), so
+a failed guess never spoils the original. `options & -options` peels
+off one shape-bit at a time. The search stops after finding 2
+solutions: finding a second one would mean the repair is not unique,
+and the code throws an error showing both boards instead of guessing.
+Before answering, `validateLoop` independently re-checks every
+connection agrees on both sides and that walking the traces visits
+every tile — since each trace connects exactly two sides, "all
+connected" proves it is one single loop. `Math.log2(domain)` turns a
+single-bit mask back into its shape number (the bit's position), which
+`printTime` uses to look up the base time.
+
+## Day 10 — robots and shelters
+
+### What the puzzle asked, in plain words
+
+The input is several separate regions (grids separated by blank lines).
+Each region is split by walls (`#`) into separate mazes, and each maze
+that contains a robot (`@`) contains exactly one robot and one shelter
+(`S`).
+
+- **Part 1:** each robot walks on its own. For each region, add up the
+  shortest-path lengths from every robot to its shelter, then multiply
+  those region totals together.
+- **Part 2:** the robots in a region all receive the *same* broadcast
+  direction each step — up, down, left or right — and all move at once.
+  A robot whose way is blocked by a wall simply stays where it is. Find
+  the fewest broadcast steps after which every robot is standing on its
+  shelter at the same time, then multiply the region answers together.
+
+### How the code does it — `10/index.mjs`
+
+**1. Split each region into its separate mazes.** `parseRegion` flood-
+fills from every unvisited non-wall tile: start with one tile, keep
+adding its non-wall neighbours, then their neighbours, until the whole
+connected area is collected. That area is one maze. Empty areas (no
+robot) are skipped. Inside a maze, tiles are renumbered `0, 1, 2, ...`
+(the `localId` map), so positions are small plain numbers instead of
+row/column pairs. Two lookup tables are built for every tile and every
+direction: `next[d][position]` is where a robot ends up after moving in
+direction `d` — itself, if a wall blocks it, which is exactly the
+"blocked robots stay put" rule — and `reverse[d][target]` lists every
+tile that could move *into* `target` using direction `d`. The reverse
+table is the key trick for everything after: it lets the code search
+backwards from the shelter.
+
+**2. Part 1: one backwards search per maze.** *BFS* (breadth-first
+search) explores in rings: first every tile 1 step away, then 2 steps,
+and so on, so the first time it reaches a tile it has found the
+shortest distance. Starting the BFS at the shelter and walking the
+`reverse` edges gives `distance[position]` = shortest steps from that
+tile to the shelter, for every tile at once. Part 1 for a region is
+just the sum of `distance[start]` over its robots.
+
+**3. Part 2: why pairs of robots get their own table.** With broadcast
+moves, robots interfere: a move that helps one may push another away
+from its shelter (or into a wall, where it helpfully stays). The full
+state is "where every robot is", which is far too many combinations to
+search blindly. So `buildPairTable` first solves every *pair* of robots
+exactly: a state is the two positions packed into one number
+(`pa * b.count + pb` — like writing a two-digit number where the first
+digit counts in units of the second maze's size), and a reverse BFS
+from "both on their shelters" fills in the exact fewest broadcast
+steps for every pair of positions. `%` (remainder) and
+`Math.floor(state / b.count)` unpack the two positions again. If a
+region has exactly two robots, this table already *is* the answer.
+
+**4. Three or more robots: A\* search guided by the pair tables.**
+*A\** is a search that always expands the most promising state next,
+where promising means `f = g + h`: `g` is steps already taken, and `h`
+(the *heuristic*) is an estimate of steps still needed. Here `h` is
+the largest of: each single robot's own distance to its shelter, and
+each pair's exact answer from its pair table. That estimate can never
+overshoot — the whole group needs at least as many steps as any one
+robot, or any pair, needs alone — and an estimate that never
+overshoots is what makes A\* guaranteed to find the true minimum. If
+some pair's table says "impossible" (`distance < 0`), the whole state
+is impossible and is thrown away. A `MinHeap` keeps the waiting states
+ordered by smallest `f` (ties broken by smaller `h`, i.e. closer to
+done): it is a tree stored in a list where each parent is no bigger
+than its children, so the smallest is always at the front; `push`
+bubbles a new item up, `pop` takes the front and bubbles the last item
+down. `(index - 1) >> 1` finds a parent index — `>> 1` halves the
+number, dropping any remainder. A `best` map remembers the fewest steps
+known for each combined position (written as text like `"3,17,42"`), so
+reaching the same arrangement more slowly is skipped. The search ends
+when a state with `h = 0` — every robot home — is popped; its `g` is
+the minimum.
+
+**5. Multiply the regions together.** Region answers are multiplied
+with `BigInt` (`1n`, `BigInt(answer1)`): ordinary JavaScript numbers
+lose exactness for very large whole numbers, while `BigInt` keeps
+every digit, however big the product gets.
 
 ## Notes
 
