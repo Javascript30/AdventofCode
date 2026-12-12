@@ -23,6 +23,7 @@ Puzzles: https://adventofcode.com/2026
 | 8 | Dec 8, 2026 | Worked out a password hidden far inside a word that keeps growing from a short seed word — first at the given starting position (Part 1), then 100 trillion characters further along (Part 2) — without ever building the giant word, by tracing each wanted character backwards to the seed. |
 | 9 | Dec 9, 2026 | Repaired a damaged circuit board: worked out each unknown trace from its neighbours (Part 1), then used the fact that all traces form one single loop to settle the rest (Part 2). Solution code landed Dec 10. |
 | 10 | Dec 10, 2026 | Guided robots to their shelters: shortest path for each robot on its own (Part 1), then fewest broadcast moves when every robot in a region must obey the same direction at the same time (Part 2). |
+| 11 | Dec 11, 2026 | Ran a little program that keeps changing one number (`acc`) — forwards from 2026 (Part 1), then backwards to count every starting value that would finish at 2026 (Part 2). |
 
 ## How to run
 
@@ -45,6 +46,7 @@ node 07/index.mjs
 node 08/index.mjs
 node 09/index.mjs
 node 10/index.mjs
+node 11/index.mjs
 ```
 
 ## Day 1 — counting numbers
@@ -1880,6 +1882,197 @@ the minimum.
 with `BigInt` (`1n`, `BigInt(answer1)`): ordinary JavaScript numbers
 lose exactness for very large whole numbers, while `BigInt` keeps
 every digit, however big the product gets.
+
+## Day 11 — running a program backwards
+
+### What the puzzle asked, in plain words
+
+The input is a little program: a list of instructions, one per line, that
+keep changing a single number called `acc` (short for "accumulator" — a
+number that accumulates, or builds up, changes). Each instruction has one
+of two shapes, and may have a condition attached:
+
+- `acc = acc + 5` — add a number to `acc`.
+- `acc = 5 - acc` — replace `acc` with that number minus the old `acc`.
+  (The `5` here is just an example; the real numbers, which can be
+  negative, are in the input.)
+- Either shape may end with `if acc < 10` or `if acc > 10`, meaning the
+  instruction only happens when `acc` is below (or above) that threshold
+  at that moment; otherwise it is skipped and `acc` stays as it is.
+
+- **Part 1 (`runProgram`):** start with `acc = 2026`, run the program
+  forwards from top to bottom, and report the final value.
+- **Part 2 (`countLocations`):** now run the question in reverse — count
+  how many different *starting* values of `acc` would finish at exactly
+  `2026` after the whole program.
+
+### How the code does it — `11/index.mjs`
+
+**1. Read each line with a pattern (a regular expression).**
+
+```js
+const pattern =
+  /^acc = (?:acc \+ (-?\d+)|(-?\d+) - acc)(?: if acc ([<>]) (-?\d+))?$/;
+```
+
+A *regular expression* (regex) is a template for text. Reading it piece by
+piece:
+
+- `^` and `$` pin the match to the start and end of the line, so the
+  whole line must fit the template.
+- `(?: ... | ... )` means "either of these two shapes": `acc \+ (-?\d+)`
+  (the add shape; `\+` is a literal plus sign) or `(-?\d+) - acc` (the
+  subtract-from shape). `-?\d+` is a whole number that may start with a
+  minus sign.
+- The round brackets *capture* — remember — the pieces that matter: the
+  number in whichever shape matched. The final `(?: if acc ([<>])
+  (-?\d+))?` is the optional condition: the trailing `?` means "this
+  whole part may or may not be there", `([<>])` captures which comparison
+  it is, and the last capture is the threshold number.
+- Each line is trimmed, blank lines are dropped (`.filter(Boolean)`),
+  and any line that does not fit the template stops the program with an
+  error naming the line, rather than being quietly ignored.
+
+Each instruction is stored as a small object: which operation it is
+(`'add'` or `'subtractFrom'`), its number, and its comparison and
+threshold if it had a condition. All the numbers are stored as `BigInt`
+values — JavaScript's exact whole numbers of any size, written with an
+`n` on the end like `2026n` — because Part 2 counts ranges of starting
+values that could be far too large for ordinary numbers to hold exactly.
+
+**2. Part 1 — just run it forwards.**
+
+```js
+function runProgram(acc) {
+  for (const { operation, value, comparison, threshold } of program) {
+    if (comparison === '<' && !(acc < threshold)) continue;
+    if (comparison === '>' && !(acc > threshold)) continue;
+
+    acc = operation === 'add' ? acc + value : value - acc;
+  }
+
+  return acc;
+}
+```
+
+- The loop takes the instructions one at a time, unpacking each object
+  into named pieces (`{ operation, value, ... }` is *destructuring*:
+  pulling fields out into variables in one step).
+- The two `if` lines are the condition check: if this instruction says
+  "only when `acc` is below the threshold" and `acc` is *not* below it
+  (`!(acc < threshold)` — `!` means "not"), `continue` skips to the next
+  instruction, leaving `acc` unchanged. Same idea for "above".
+- Otherwise the instruction runs: `operation === 'add' ? acc + value :
+  value - acc` is a *ternary*, a compact if/else — if it is an add, the
+  new `acc` is the old one plus the number; if not, it is the number
+  minus the old `acc`.
+
+Starting from `2026n`, whatever `acc` is after the last instruction is
+the Part 1 answer.
+
+**3. Part 2 — the key idea: work backwards, keeping ranges.**
+
+Trying every possible starting value one by one is hopeless — there
+could be enormous numbers of them. Instead, the code works backwards
+from the end and keeps track of *intervals*: ranges of values, written
+`[lo, hi]`, meaning "every whole number from `lo` to `hi`, including
+both ends". (Inclusive ends matter throughout: `[3, 5]` is 3, 4 and 5 —
+three values, which is why counting a range later is `hi - lo + 1`.)
+
+It starts with the single interval `[2026, 2026]` — before undoing any
+instruction, the only value that finishes at 2026 is 2026 itself — then
+undoes the instructions one at a time, last instruction first
+(`for (let i = program.length - 1; i >= 0; i--)` counts down from the
+last index to `0`). After undoing every instruction, the intervals
+describe exactly the starting values that end at 2026, and the answer is
+how many whole numbers they contain altogether.
+
+**4. Undoing one instruction.**
+
+For each interval `[lo, hi]` of values *after* an instruction, the code
+works out the values *before* it, in up to two ways:
+
+```js
+const inverse = operation === 'add'
+  ? [lo - value, hi - value]
+  : [value - hi, value - lo];
+```
+
+- **It ran, and it was an add** (`acc = acc + value`): undoing means
+  subtracting, so every value before was `value` less than the value
+  after — the whole range just slides down by `value`.
+- **It ran, and it was subtract-from** (`acc = value - acc`): this one
+  flips the number line over, like a mirror. If `acc` after is big, then
+  `acc` before (`value - acc`) was small, and vice versa. So the ends of
+  the range swap roles: the smallest "before" value comes from the
+  largest "after" value, giving `[value - hi, value - lo]`. Writing it
+  the other way round would produce a backwards, empty range.
+- **It was skipped** (only possible when the instruction has a
+  condition): then `acc` did not change, so the "before" range is the
+  same `[lo, hi]` — but only the part of it where the condition really
+  would have failed, which is what `restrictInterval` works out next.
+
+**5. `restrictInterval` — keeping only the part where the condition
+agrees.**
+
+Undoing the arithmetic is not enough: the instruction only ran if its
+condition held *before* it ran, so the "before" range must be trimmed
+to the values where the condition was true. And the skipped path must be
+trimmed to where the condition was false. That trimming is
+`restrictInterval([lo, hi], instruction, executed)`, where `executed`
+says which of the two paths we are on. For a condition `acc < threshold`:
+
+- If it ran, `acc` before must have been below the threshold, so the top
+  of the range is cut to `threshold - 1n`. The `- 1` is because the range
+  includes its ends and "below the threshold" excludes the threshold
+  itself: below 10 means at most 9.
+- If it was skipped, `acc` before was *not* below the threshold, so the
+  bottom of the range rises to `threshold` itself.
+
+For `acc > threshold` it is the mirror image: ran means at least
+`threshold + 1n`, skipped means at most `threshold`. If the trimming
+leaves `lo > hi`, the range is empty — that path was impossible — and
+the function returns `null` ("nothing here"), so it is dropped. An
+instruction with no condition always ran, so only the executed path is
+kept, untrimmed.
+
+**6. `mergeIntervals` — tidying overlapping ranges so nothing is
+counted twice.**
+
+Each instruction can turn one interval into two (ran / skipped), so the
+list of intervals could grow and start to overlap. Overlapping ranges
+would double-count starting values, so after each instruction the list
+is merged:
+
+- First the intervals are sorted by their low end. The comparison
+  function returns `-1`, `0` or `1` ("comes before", "equal", "comes
+  after") instead of subtracting, because these are `BigInt` values and
+  the sort comparison must be an ordinary number.
+- Then one walk through the sorted list glues ranges together: if the
+  next range starts after the previous one ends *with a gap*
+  (`lo > last[1] + 1n`), it is kept separately; otherwise — overlapping,
+  or directly adjacent like `[3, 5]` and `[6, 9]`, which together are
+  just `[3, 9]` with no gap — it extends the previous range's top end if
+  it reaches further. The `+ 1n` is what makes adjacent ranges merge:
+  `6` is exactly one past `5`, so there is no missing number between
+  them.
+
+**7. Count the starting values.**
+
+```js
+return intervals.reduce(
+  (count, [lo, hi]) => count + hi - lo + 1n,
+  0n
+);
+```
+
+`.reduce` walks the final intervals carrying a running total, starting
+at `0n`. Each interval `[lo, hi]` contains `hi - lo + 1` whole numbers
+(the `+ 1` because both ends are included: `[2026, 2026]` is one value,
+and `2026 - 2026 + 1 = 1`). Adding those up gives the number of starting
+values that finish at exactly 2026 — counted all at once as ranges,
+without ever listing them one by one.
+
 
 ## Notes
 
